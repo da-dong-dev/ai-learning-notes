@@ -7,7 +7,9 @@
 
 ## 一、Embedding 是什么
 
-Embedding（嵌入）是一种将高维、离散、非结构化（文本、图片等）数据映射到**低维连续向量空间**的技术。
+> **先回答「为什么要懂 Embedding」**：RAG 的核心是「语义检索」——用户问「宝宝发烧」，知识库写的却是「小儿发热护理」，字面一个字都对不上，但语义是通的。要能跨过字面、按「意思」匹配，前提就是把文本变成能算「语义距离」的向量，这就是 Embedding 在 RAG 里的角色。
+
+Embedding（嵌入）是一种将高维、离散、非结构化（文本、图片等）数据映射到**低维连续向量空间**的技术。这里的「高维」指 one-hot 那种词表大小的稀疏表示（几万～几十万维，见 §二）。
 - 语义相近的对象，向量在空间中距离更近（余弦相似度或者欧氏距离）
 - 通俗理解：给每个词/句子发一张「智能身份证」，编号隐含特征，相似的身份证号码也相似
 
@@ -68,7 +70,7 @@ bge-m3 继承了这个能力，属于动态 Embedding。
 ### 模型卡关键信息（来源：HuggingFace BAAI/bge-m3）
 
 **三大特点**（M3 = Multi × 3）：
-- **Multi-Functionality**：同时支持 Dense（稠密向量）、Sparse（稀疏关键词）、Multi-vector（多向量）三种检索模式
+- **Multi-Functionality**：同时支持 Dense（稠密向量）、Sparse（稀疏关键词）、Multi-vector（多向量，每个 token 一个向量，最细但成本最高）三种检索模式
 - **Multi-Linguality**：支持 100+ 种语言，中文友好
 - **Multi-Granularity**：输入长度最长 8192 tokens，短句和长文档都能处理
 
@@ -102,6 +104,8 @@ bge-m3 继承了这个能力，属于动态 Embedding。
 | **bge-m3** | 1024 | 91 | **优秀** | Dense + Sparse + Multi-vector，8192 tokens | Ollama 本地 | ✅ 功能最全，长文本，混合检索最佳 |
 | m3e-base | 768 | 67 | 中等 | 仅 Dense，512 tokens | 本地 | 轻量但功能单一，长文本需大量分块 |
 | text-embedding-3-small | 1536 | 118 | 良好 | 仅 Dense | OpenAI API | 方便但收费，有网络延迟 |
+
+> ⚠️ **别被「综合总分」骗了**：MTEB 综合分是把分类/聚类/检索/重排等多个子任务**混在一起平均**的。RAG 只关心「检索」这一个子任务，而 bge-m3 在中文检索（T2Retrieval 的 NDCG）上是优秀的。所以选 embedding 要看**检索子任务**，不是看综合总分——这也是为什么分数低的 bge-m3 反而更合适。
 
 **选型核心逻辑**：
 1. **功能性优先于排名**：bge-m3 是唯一同时支持 Dense + Sparse 的模型，一个模型就能实现官方推荐的 Hybrid Retrieval，架构最简。

@@ -5,7 +5,7 @@
 
 ## 1. 定义
 
-MCP （模型上下文协议，Modal Context Protocol）是一个开放、标准化的通信协议，它定义AI应用（客户端）与外部工具/数据源（服务器）之间如何“发现能力”、“调用功能”和“传递上下文”的通用交互规范。
+MCP （模型上下文协议，Model Context Protocol）是一个开放、标准化的通信协议，它定义AI应用（客户端）与外部工具/数据源（服务器）之间如何“发现能力”、“调用功能”和“传递上下文”的通用交互规范。
 
 - 它的本质：一套通信规则
 - 它的目标：打破AI应用与工具之间的私有壁垒。实现一次编写工具，任意AI应用调用。
@@ -49,7 +49,7 @@ MCP Server 主要向大模型暴露三种标准的服务能力。
 
 ### 通信与底层协议技术
 
-- 传输层（Tranport）：MCP消息的底层承载方式主要由两种：
+- 传输层（Transport）：MCP消息的底层承载方式主要有两种：
     - Stdio（标准输入输出）：当MCP Server运行在本地（和API客户端在一台电脑上）时，直接通过进程间的标准I/O管道通信，速度极快。
     - SSE（Server-Sent Events, HTTP）：当MCP Server 部署在云端服务器时，通过HTTP配合服务器发送事件进行长连接通信。
 - 协议格式：统一采用经典的JSON-RPC 2.0规范进行异步、双向请求与响应。
@@ -63,7 +63,7 @@ MCP Server 主要向大模型暴露三种标准的服务能力。
 
     - ListToolsRequest：客户端请求服务器提供的工具列表
 
-    - CallTollRequest：客户端调用服务器上的一个工具
+    - CallToolRequest：客户端调用服务器上的一个工具
 
     - ListResourcesRequest / ReadResourcesRequest：客户端请求和读取资源。
 
@@ -102,7 +102,7 @@ Function Calling 是“大脑”决策输出机制（内部能力），MCP 是�
 
 - 协作模式
 
-    - FC做决策，MVP做路由
+    - FC做决策，MCP做路由
 
         1. MCP 拉取清单：Agent启动时，通过MCP 获取工具列表，并转成Deepseek的tools 参数。
         2. FC 做决策：用户问天气，DeepSeek返回tool_calls: {name: "get_weather", args: {city:"北京"}}
@@ -111,7 +111,7 @@ Function Calling 是“大脑”决策输出机制（内部能力），MCP 是�
     - 纯MCP, 绕过FC
 
         使用的模型不支持Function Calling，处理方式：
-        - 流程：LLM输出纯文本Action: get_weather(city="北京") -》 Agent用正则解析出工具名和参数-》同样通过 MCP 协议发送 CallToolRequest。
+        - 流程：LLM输出纯文本Action: get_weather(city="北京") → Agent用正则解析出工具名和参数 → 同样通过 MCP 协议发送 CallToolRequest。
 
         - 结论：MCP 不依赖 FC。即使没有 FC，MCP 依然能把“解析后的指令”传输出去。
 
@@ -122,7 +122,7 @@ Function Calling 是“大脑”决策输出机制（内部能力），MCP 是�
         - 结论：FC 不依赖 MCP，但这样每加一个新工具，就要改代码、重启服务，这就是 MCP 要解决的“碎片化”问题。
 
 - 数据流转
-    1. MCP -> FC：协议格式 -》 API格式。MCP 返回的工具是通用JSON 格式（{"name":"get_weather","inputSchema":{...}}），Agent需要把它转换成Deepseek api 要求的特定格式（{"type":"function","function":{"name":"get_weather","parameters":{...}}}）。
+    1. MCP -> FC：协议格式 → API格式。MCP 返回的工具是通用JSON 格式（{"name":"get_weather","inputSchema":{...}}），Agent需要把它转换成Deepseek api 要求的特定格式（{"type":"function","function":{"name":"get_weather","parameters":{...}}}）。
 
     2. FC -> MCP：API输出 -> 协议请求，DeepSeek 返回的tool_calls是OpenAI特有的JSON 结构。Agent 需要提取出name 和 arguments，重新封装成MCP标准的CallToolRequest格式（{"method":"tools/call", "params": {...}}）
 
@@ -241,7 +241,7 @@ async def connect_to_server(self, server_script_path: str):
 ```json
 {
   "jsonrpc": "2.0",
-  "method": "call_tool",
+  "method": "tools/call",
   "params": {
     "name": "get_weather",
     "arguments": {

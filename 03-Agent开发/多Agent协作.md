@@ -112,7 +112,7 @@ LangGraph 的核心思想是**倒置控制权**：
 - **状态（State）—— 全局共享的数据库**
 
   LangGraph 的核心是一个 StateGraph（状态图）。图中的所有节点都共享同一个中央状态。
-  - **技术本质**：它是一个 Python 的 TypedDict 或 Pydantic 模型。
+  - **技术本质**：它是一个 Python 的 TypedDict（带类型标注的字典）或 Pydantic（数据校验库）模型。
   - **流转机制**：当数据流经某个 Agent 节点时，该节点不能直接覆盖全局变量，而是通过**追加**或**局部更新**的方式修改状态。这样可以确保历史上下文永远不会丢失。
 
 - **节点（Node）—— 算力单元（Agent 专员）**
@@ -131,7 +131,7 @@ LangGraph 的核心思想是**倒置控制权**：
 
 - **内存持久化存储与"多轮人机交互"**
 
-  框架自带 CheckPointer（检查点机制）。当 Agent 执行到敏感节点（如"准备扣款"、"准备发送群发邮件"）时，代码可以硬性触发 `interrupt_before`（前置拦截）。此时 Agent 会自动冻结所有状态并存入数据库。直到人类管理员在后台点击"审批通过"，Agent 才会反序列化苏醒，带上记忆继续往下跑。
+  框架自带 CheckPointer（检查点机制）。当 Agent 执行到敏感节点（如"准备扣款"、"准备发送群发邮件"）时，代码可以硬性触发 `interrupt_before`（前置拦截）。此时 Agent 会自动冻结所有状态并存入数据库。直到人类管理员在后台点击"审批通过"，Agent 才会反序列化苏醒（把存进数据库的状态读出来、还原成内存里的对象，相当于「解冻」），带上记忆继续往下跑。
 
 - **完美的"时间旅行"**
 
@@ -169,6 +169,8 @@ def generator_node(state: AgentState):
 # 3. 条件边：判断是否需要重写
 def should_revise(state: AgentState):
     # 真实场景中这里会调用 LLM 做质量打分
+    # 注意：下面的 len<10 只是「占位判据」，示例里生成的 draft 远长于 10，revise 分支实际走不到——
+    # 生产代码请替换成真实的打分逻辑（如 LLM 评分 < 阈值 才返回 "revise"）
     if len(state["draft"]) < 10:  # 太短，视为不合格
         return "revise"
     return "end"
@@ -177,6 +179,7 @@ def should_revise(state: AgentState):
 graph = StateGraph(AgentState)
 graph.add_node("retriever", retriever_node)
 graph.add_node("generator", generator_node)
+graph.add_edge("retriever", "generator")  # 连接检索节点 → 生成节点（少了这条边，图就是断的）
 graph.add_conditional_edges("generator", should_revise, {
     "revise": "generator",  # 不合格则回到 generator 重写
     "end": END

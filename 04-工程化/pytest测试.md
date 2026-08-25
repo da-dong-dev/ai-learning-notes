@@ -13,6 +13,9 @@ pytest 是 Python 生态中最流行的测试框架。它的核心作用是：�
 - 测试用例是“安全网”——改完代码跑一遍，确认没有破坏已有功能
 - AI 应用的非确定性输出不能按传统方式断言，需要针对性设计测试策略
 
+> **前端视角**：pytest ≈ Jest/Vitest，`assert` ≈ `expect(...).toBe(...)`，`TestClient` ≈ supertest（不启动真实服务器就能模拟请求）。
+> 补几个术语：**assert** = Python 的断言语句，条件为假就抛异常、让测试失败；**curl** = 命令行发 HTTP 请求的工具（你之前手动调接口用的就是它）；**非确定性输出** = 同一个问题问 AI 两次措辞可能不同，所以不能断言「答案等于某句话」，只能断言「有 answer 字段、非空」这种稳定特征。
+
 
 ## 测试分类
 
@@ -27,7 +30,7 @@ pytest 是 Python 生态中最流行的测试框架。它的核心作用是：�
 1. 安装 pytest + 配置测试环境
 
 ```bash
-pip install pytest httpx
+pip install pytest httpx  # httpx = Python 的 HTTP 客户端库（FastAPI 的 TestClient 依赖它来模拟请求）
 ```
 
 新建 tests/ 目录和 tests/__init__.py：
@@ -77,7 +80,7 @@ def test_chat_empty_message():
         "message": "",
         "session_id": "test"
     })
-    # 空消息应该返回 422（Pydantic 校验失败）或其他非 200 状态码
+    # 空消息应该返回 422（Pydantic = Python 数据校验库，FastAPI 用它校验请求参数，格式不合法就拒绝）或其他非 200 状态码
     assert response.status_code != 200
 ```
 
@@ -89,7 +92,7 @@ def test_chat_empty_message():
 | `assert response.status_code == 200` | 确认接口没有报错 |
 | `assert data["status"] == "ok"` | 确认返回内容符合预期 |
 | `test_chat_empty_message` | 测边界情况——空消息不应导致崩溃或异常回答 |
-| `assert response.status_code != 200` | 空消息应被 Pydantic 校验拦截，返回 422 |
+| `assert response.status_code != 200` | 空消息应被 Pydantic 校验拦截，返回 422（HTTP 状态码，表示「请求格式无法处理」） |
 
 
 3. 写 2 个服务层测试
@@ -103,7 +106,7 @@ from app.services.query_rewrite import rewrite_query
 
 def test_hybrid_search_returns_results():
     """测试混合检索能返回结果"""
-    results = hybrid_search("宝宝发烧怎么办", top_k=3)
+    results = hybrid_search("宝宝发烧怎么办", top_k=3)  # top_k=3 表示只要最相似的 3 条结果
     assert len(results) > 0
     assert "doc" in results[0]
     assert "score" in results[0]

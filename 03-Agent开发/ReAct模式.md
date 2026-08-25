@@ -7,7 +7,7 @@
 
 ReAct模式是当前AI Agent领域最基础、也最具代表性的设计范式
 
-这个名字本身就是它的核心思想：ReAct = Reasoning（推理） + Acting（行动
+这个名字本身就是它的核心思想：ReAct = Reasoning（推理） + Acting（行动）
 
 在ReAct出现之前，主要有两种思路：
 
@@ -19,7 +19,7 @@ ReAct模式是当前AI Agent领域最基础、也最具代表性的设计范式
 
 ## ReAct 的核心循环
 
-**ReAct的核心循环：Thought -》 Action -》Observation。**
+**ReAct的核心循环：Thought → Action → Observation，再回到 Thought，如此循环直到出最终答案。**
 
 
 1. **思考（Thought）**
@@ -29,9 +29,9 @@ ReAct模式是当前AI Agent领域最基础、也最具代表性的设计范式
 - 这一步不改变外部环境，是模型的“内心独白”。 
 
 2. **行动（Action）**
-- **动作主体**：LLM（大模型）输出参数 -》 用户系统执行
+- **动作主体**：LLM（大模型）输出参数 → 用户系统执行
 - **主要任务**：选择要使用的工具，并给出具体参数。
-- **具体表现**：输出特定格式的指令或Funtion Calling参数。
+- **具体表现**：输出特定格式的指令或 Function Calling 参数。
 - 这一步会改变环境或获取信息。
 
 3. **观察（Observation）**
@@ -65,7 +65,7 @@ ReAct模式是当前AI Agent领域最基础、也最具代表性的设计范式
 
 这是 ReAct 原始论文中的标准写法，核心思想是用文本格式约束模型的输出。
 
-1. Synstem Prompt（系统指令）
+1. System Prompt（系统指令）
 
 你需要把这段指令放在 system 消息中，告诉模型它的身份、拥有的工具以及必须遵循的输出格式。
 
@@ -80,7 +80,8 @@ ReAct模式是当前AI Agent领域最基础、也最具代表性的设计范式
 你必须使用以下格式进行回应：
 
 Thought: 你当前对问题的思考和推理过程。
-Action: 你需要调用的工具名称，以及传递给工具的 JSON 格式参数。
+Action: 你需要调用的工具名称。
+Action Input: 传递给工具的 JSON 格式参数。
 Observation: （这是系统预留的，用于接收工具返回的结果，你自己不要生成这一行）
 
 ……（当你有足够信息时，停止以上循环，使用以下格式输出）……
@@ -100,7 +101,7 @@ Final Answer: 你最终对用户的完整回复。
 
 3. 运行时动态拼接（解析逻辑）
 
-当模型输出了 Action: get_weather({"city": "北京"}) 后，后端代码解析并执行工具，拿到 "25°C"。此时，后端不会把 Observation 作为新的一轮 User 消息，而是强制插入到当前消息的下方，拼接成：
+当模型输出了 `Action: get_weather` 和 `Action Input: {"city": "北京"}` 两行后，后端代码解析并执行工具，拿到 "25°C"。此时，后端不会把 Observation 作为新的一轮 User 消息，而是强制插入到当前消息的下方，拼接成：
 
 ```text
 Observation: 25°C
@@ -120,7 +121,8 @@ Observation: 25°C
 
 Question: 用户输入的问题
 Thought: 你当前对问题的思考和推理过程。
-Action: 你需要调用的工具名称，以及传递给工具的 JSON 格式参数。
+Action: 你需要调用的工具名称。
+Action Input: 传递给工具的 JSON 格式参数。
 Observation: （这是系统预留的，用于接收工具返回的结果）
 
 ……（当你有足够信息时，停止以上循环，使用以下格式输出）……
@@ -136,7 +138,7 @@ Action Input: {"city": "北京"}
 Observation: 北京今天晴，气温 25°C，微风。
 ```
 
-其中：开始的作用是充当对话模式与执行模式之间的硬性边界分隔符和强制启动触发器。
+其中：`开始！`的作用是充当对话模式与执行模式之间的硬性边界分隔符和强制启动触发器——白话讲，不写它，模型可能把整段 prompt 当背景、直接自由发挥输出答案；加上这个短词相当于「发令枪」，逼模型从 `Thought:` 开始一步步输出。
 
 ### 流派二：原生 Function Calling 版（适用于 DeepSeek/GPT 系列）
 
@@ -174,7 +176,7 @@ Observation: 北京今天晴，气温 25°C，微风。
 ]
 ```
 
-### 模版中的”黄金比例“
+### 三个必填的隐性指令
 
 无论你用哪个流派，Prompt 模板都需要包含三个必不可少的隐性指令（很多新手会忽略）：
 
@@ -235,7 +237,7 @@ Observation: 北京今天晴，气温 25°C，微风。
 Thought: 我已经拿到了天气数据，可以回答了。
 Final Answer: 北京今天晴天，25°C。
 ```
-4. 参数格式的“两种流派”（解析器要兼容）
+4. 参数格式的“两种流派”（解析器要兼容：一种是标准 JSON，另一种是模型直接吐裸文本如 `"北京"`，两种都要接住）
 
 建议在 System Prompt 里强制要求使用 JSON 格式，并在后端解析时用 json.loads() 处理，这样扩展性最强。
 
@@ -361,8 +363,8 @@ System Prompt 约束：
 
 代码硬匹配：
 ```python
-if “Final Answer:” in model_output:
-    final_response = model_output.split(“Final Answer:”)[-1].strip()
+if "Final Answer:" in model_output:
+    final_response = model_output.split("Final Answer:")[-1].strip()
     return final_response  # 立即退出循环
 ```
 
@@ -370,9 +372,9 @@ if “Final Answer:” in model_output:
 
 | 检查项 | 判定逻辑 | 结论 |
 |:---:|------|------|
-| ① `finish_reason` | 如果是 `”stop”` 且没有 `tool_calls` | **立即停止**：模型认为任务已完成 |
+| ① `finish_reason` | 如果是 `"stop"` 且没有 `tool_calls` | **立即停止**：模型认为任务已完成 |
 | ② `message.tool_calls` | 如果是 `None` 或空数组 | **立即停止**：模型在直接回答 |
-| ③ `tool_choice: “required”` | 如果代码设置了该参数 | **跳过停止逻辑**：强制调用工具 |
+| ③ `tool_choice: "required"` | 如果代码设置了该参数 | **跳过停止逻辑**：强制调用工具 |
 
 Prompt 约束：
 ```text
@@ -390,4 +392,4 @@ Prompt 约束：
 |------|------|------|
 | 最大迭代次数 | `MAX_STEPS = 5`（大多数任务 5 轮足够） | 达到后强制 `break`，返回”任务步骤过多，已暂停” |
 | 工具重复调用检测 | 记录最近 3 次 Action 的 name+参数，完全一致视为死循环 | 强制中断，提示”检测到重复操作，已停止” |
-| 总 Token 限制 | API 请求中设置 `max_tokens` | `finish_reason` 变为 `”length”` 说明被截断，提示用户重试 |
+| 总 Token 限制 | API 请求中设置 `max_tokens` | `finish_reason` 变为 `"length"` 说明被截断，提示用户重试 |

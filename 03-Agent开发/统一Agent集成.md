@@ -3,6 +3,10 @@
 > 📅 整理日期：2026-07-27
 > 🔗 关联面试题：Agent 专题 题10（Agent 常见功能介绍）、题11（核心工作流程）、题35、40、41、42（多 Agent 协作与通信，⚠️ OpenClaw 部分待补）、协议与框架 题8（MCP 与 FC 差异）
 
+## 先回答：为什么要把这些模块统一成一个 Agent
+
+之前这些能力（改写、路由、工具、检索、生成、审核）分散在不同的入口/脚本里，各跑各的。统一成 `unified_agent_chat` 一条流水线后，用户一次提问就能自动走完「改写 → 路由 → 工具 → 检索 → 生成 → 审核」，不用手动串联，也方便统一加日志、降级和监控。
+
 ## 一、模块全景（做了什么）
 
 | 模块 | 代码位置 | 作用 |
@@ -26,7 +30,7 @@
 | 审核用原始问题还是改写后的问题？ | 原始 user_message | 用户原始表述是最准确的意图锚点，改写出错时还能纠偏 |
 | 意图路由和 QR 是否作为独立 Agent？ | 不作为 | 轻量文本处理（<1ms），不值得独立成 Agent 节点 |
 | 工具调用失败时是否阻塞主流程？ | 不阻塞 | 返回 (False, "")，Agent 仍可用 RAG 知识库回答 |
-| MCP 不可用时如何兜底？ | MCP 优先 + 本地兜底 | _get_available_tools：MCP 工具列表为空时回退 AVAILABLE_TOOLS |
+| MCP 不可用时如何兜底？ | MCP 优先 + 本地兜底（计划中，当前仅从 MCP 取，见 §六.1） | _get_available_tools：MCP 工具列表为空时回退 AVAILABLE_TOOLS |
 | 工具决策用单步还是 ReAct 多步？ | ReAct 多步（max_steps=5） | 简单问题一轮结束，复杂问题自动多轮推理 |
 | Prompt 用旧版还是优化版？ | 优化版（buildPromptTest） | 条件检查 + 结构化输出 + Few-shot，减少幻觉 |
 | 同轮多个 tool_calls 执行方式 | ThreadPoolExecutor 并行 | 同轮内工具互不依赖，线程池并行执行后批量收集结果 |
@@ -36,78 +40,33 @@
 
 unified_agent_chat
 
-用户问题 (user_message, session_id, client_history, mcp_client)
-    │
-    ▼
-┌─────────────────────────────────────────┐
-│ 1️⃣  预处理                               │
-│  get_query_rewrite()   → 改写后的消息     │
-│  route_intent()        → 意图类别+SP     │
-└──────────────┬──────────────────────────┘
-               │
-               ▼
-┌─────────────────────────────────────────┐
-│ 2️⃣  工具决策 check_and_call_tool()       │
-│                                         │
-│  ① 取 MCP 工具列表                       │
-│  ② 调 LLM（带 tools）                    │
-│     ↓                                   │
-│  ┌─────────────────────────┐            │
-│  │ ReAct 循环 (max 5 steps)              │
-│  │                                         │
-│  │ finish_reason = "stop"  → 结束循环     │
-│  │ finish_reason = "tool_calls" →         │
-│  │   ThreadPoolExecutor 并行执行工具       │
-│  │   ┌─ get_weather("北京","今天") ─┐    │
-│  │   └─ get_weather("北京","明天") ─┘    │
-│  │   追加 tool 结果到 messages             │
-│  │   回到循环顶部                          │
-│  │                                         │
-│  │ finish_reason = other → 安全退出       │
-│  └─────────────────────────┘            │
-│                                         │
-│  返回 (need_tool, tool_data)             │
-└──────────────┬──────────────────────────┘
-               │
-               ▼
-┌─────────────────────────────────────────┐
-│ 3️⃣  RAG 检索 rag_and_rerank()            │
-│  hybrid_search_rrf(top_k=20)  → 粗排     │
-│  rerank(top_k=5)              → 精排     │
-│  返回 (references, context_docs)         │
-└──────────────┬──────────────────────────┘
-               │
-               ▼
-┌─────────────────────────────────────────┐
-│ 4️⃣  合并上下文                            │
-│                                         │
-│  if tool_data:                           │
-│    _format_tool_data() → 人类可读文本     │
-│    context_docs.insert(0, 天气数据)      │
-│                                         │
-│  提取 Reference.text → doc_texts         │
-└──────────────┬──────────────────────────┘
-               │
-               ▼
-┌─────────────────────────────────────────┐
-│ 5️⃣  生成回答                              │
-│  _build_messages() → messages 数组       │
-│  generation_agent() → initial_answer    │
-└──────────────┬──────────────────────────┘
-               │
-               ▼
-┌─────────────────────────────────────────┐
-│ 6️⃣  审查反思 review_agent()               │
-│  REFLECTION_PROMPT + 原始问题 + 初始回答  │
-│  → LLM 找出问题 + 输出修正后完整回答       │
-└──────────────┬──────────────────────────┘
-               │
-               ▼
-┌─────────────────────────────────────────┐
-│ 7️⃣  返回                                  │
-│  { answer, references, category }       │
-└─────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    A["用户问题：user_message / session_id / client_history / mcp_client"]
 
+    A --> B["1. 预处理<br/>get_query_rewrite() → 改写后的消息<br/>route_intent() → 意图类别 + SP(系统提示词)"]
+
+    B --> C
+
+    subgraph C["2. 工具决策 check_and_call_tool()"]
+        direction TB
+        R1["① 取 MCP 工具列表<br/>② 调 LLM（带 tools）"] --> R2{"finish_reason = ?"}
+        R2 -->|tool_calls| R3["ThreadPoolExecutor 并行执行工具<br/>get_weather(北京, 今天/明天)<br/>追加 tool 结果 → 回到循环顶部"]
+        R3 --> R1
+        R2 -->|stop| R4["结束循环"]
+        R2 -->|other| R5["安全退出"]
+    end
+
+    C --> D["3. RAG 检索 rag_and_rerank()<br/>hybrid_search_rrf(top_k=20) → 粗排<br/>rerank(top_k=5) → 精排<br/>返回 references / context_docs"]
+
+    D --> E["4. 合并上下文<br/>if tool_data: _format_tool_data() → 文本<br/>context_docs.insert(0, 天气数据) — 插到最前面<br/>提取 Reference.text → doc_texts"]
+
+    E --> F["5. 生成回答<br/>_build_messages() → messages<br/>generation_agent() → initial_answer"]
+
+    F --> G["6. 审查反思 review_agent()<br/>REFLECTION_PROMPT + 原始问题 + 初始回答<br/>→ 找出问题 + 输出修正后回答"]
+
+    G --> H["7. 返回<br/>answer / references / category"]
+```
 
 ## 四、代码映射（代码在哪）
 
@@ -139,7 +98,7 @@ unified_agent_chat
 | 输出 Schema | 返回格式 | ⚠️ 当前返回字符串，建议结构化 `{temperature, humidity, advice}` |
 | 错误处理 | 失败兜底策略 | ✅ 超时返回 `(False, "")`，不阻塞主流程 |
 
-**当前问题**：Schema 定义（`WEATHER_TOOL`）和函数实现（`get_weather()`）散落在 `tools.py` 两处。后续重构方向——将五要素封装为统一的 `Skill` 类，Agent 拿到 Skill 即可自举：知道它能干什么、怎么调、调完返回什么、挂了怎么处理。
+**当前问题**：Schema 定义（`WEATHER_TOOL`）和函数实现（`get_weather()`）散落在 `tools.py` 两处。后续重构方向——将五要素封装为统一的 `Skill` 类，Agent 拿到 Skill 即可开箱即用（自举）：知道它能干什么、怎么调、调完返回什么、挂了怎么处理。
 
 ---
 

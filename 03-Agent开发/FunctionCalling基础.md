@@ -19,13 +19,15 @@ Agent 核心五要素：感知（Perception）、规划（Planning）、记忆�
 
 **经典公式：** Agent = LLM + Memory + Tools + Planning + Action
 
+> ⚠️ 注意：概念层五要素里有「反思（Reflection）」，但这个经典公式里却没有——不是漏了，而是因为**大多数框架目前反思机制实现得还很弱**，工程落地时常被省略。记的时候别纠结「到底有没有」，记住：**概念上反思是五要素之一，工程上常被弱化/省略**。
+
 Agent架构由 LLM（大脑）、Memory（经验库）、Tools（手脚） 三块基础设施构成，并通过 Planning（拆解目标） 和 Action（执行落地） 的闭环迭代串联；其中Memory为Planning提供上下文，Action的反馈又实时回流更新Memory。
 
 Agent 分为两部分：
 
 1. 基础能力组：LLM（大脑）、Memory（经验/记忆库）、Tools（工具）
 
-2. 循环执行组：Planning -》Action -》基础能力组 -》反思-》继续这个前面的步骤，直到完成任务为止。
+2. 循环执行组：Planning → Action → Observation（观察工具执行结果）→ 反思 → 回到 Planning 继续循环，直到任务完成。
 
 > 基础能力组提供"弹药"（记忆中的历史上下文 + 可调用的工具列表），循环执行组负责"打仗"（拆任务→调工具→看结果→反思→再规划），直到任务完成。
 
@@ -86,7 +88,7 @@ LLM 擅长推理和生成，但本身存在两大天然局限:
 
 2. 无法操作外部系统：LLM只能输出文本，无法直接发邮件、查数据库或控制硬件。
 
-它将自然语言意图转化为结构化的API调用指令，让LLM更安全、精准地驱动Tools
+所以答案就是 **Function Calling**：让 LLM 输出**结构化 JSON**（函数名 + 参数），而不是自由文本——因为「帮我查一下北京天气吧」这种自由文本后端很难可靠解析，而 JSON 机器能精确读取。它把自然语言意图转化为结构化的 API 调用指令，让 LLM 更安全、精准地驱动 Tools，是「LLM 意图」和「后端代码」之间的可靠接口。
 
 ### 核心工作流程
 
@@ -96,6 +98,8 @@ LLM 擅长推理和生成，但本身存在两大天然局限:
 | ② 意图识别 | LLM | 根据用户输入判断是否需要调用工具，若需要则输出标准化的 tool_calls 结构体而非文本回答 | LLM → 编排器 |
 | ③ 本地执行 | 编排器 | 解析 tool_calls，安全调用本地/远程对应函数，获取 Observation | 编排器 → Tools |
 | ④ 结果回传 | 编排器 | 将 Observation 以 tool_message 角色追加到 Memory 中，再次发给 LLM 进行反思或生成最终回答 | Memory → LLM |
+
+> **「编排器」是谁**：就是你自己写的后端应用代码（那层胶水逻辑）——负责解析 LLM 返回的 tool_calls、调用对应的真实函数、再把结果回填给 LLM。它不是 LLM 本身，LLM 只负责「决定调谁、传什么参」，真正的执行由编排器完成。
 
 
 
@@ -129,9 +133,11 @@ LLM 擅长推理和生成，但本身存在两大天然局限:
 
 **parameters** 中包含了 object、string、number、integer、boolean、array、enum、anyOf。**parameters**需要遵循的就是JSON Schema格式。
 
+> ⚠️ 下面每种类型里列的「支持 / 不支持」字段清单，是 **DeepSeek 当前的特有约束**——不同厂商（OpenAI、Anthropic 等）支持度不一样，换厂商时别照搬。
+
 
 **Object**
-object 定义一个包含键值对的深层结构，其中 properties 定义了对象中每个键（属性）的 schema。每个 object 的所有属性均需设置为 required，且 object 中 additionalProperties 属性必须为 false。
+object 定义一个包含键值对的深层结构，其中 properties 定义了对象中每个键（属性）的 schema。每个 object 的所有属性均需设置为 required，且 object 中 additionalProperties 属性必须为 false（意思是「除了 properties 里声明的字段，不允许再出现任何其他字段」，防止 LLM 乱加没定义过的字段）。
 
 ```json
 {
@@ -184,8 +190,8 @@ object 定义一个包含键值对的深层结构，其中 properties 定义了�
     - default：数字的默认值
     - minimum：最小值
     - maximum：最大值
-    - exclusiveMinimum：不小于
-    - exclusiveMaximum：不大于
+    - exclusiveMinimum：严格大于（>，不含等于）
+    - exclusiveMaximum：严格小于（<，不含等于）
     - multipleOf：数字输出为这个值的倍数
 
 ```json
@@ -268,8 +274,27 @@ enum 可以确保输出是预期的几个选项之一，例如在订单状态的
 可以使用 $def 定义模块，再用 $ref 引用以减少模式的重复和模块化，此外还可以单独使用 $ref 定义递归结构。
 
 ```json
-
+{
+  "type": "object",
+  "properties": {
+    "shipping_address": { "$ref": "#/$defs/address" },
+    "billing_address": { "$ref": "#/$defs/address" }
+  },
+  "$defs": {
+    "address": {
+      "type": "object",
+      "properties": {
+        "street": { "type": "string" },
+        "city": { "type": "string" },
+        "zip": { "type": "string" }
+      },
+      "required": ["street", "city"]
+    }
+  }
+}
 ```
+
+上面这个例子里，`address` 被定义一次，`shipping_address` 和 `billing_address` 都通过 `$ref` 复用它——「地址」这个结构只写一遍，要改也只改一处。
 
 2. LLM 返回 tool_calls
 
@@ -314,6 +339,8 @@ second_response = client.chat.completions.create(
 
 
 ## 三、工具调用返回和非工具调用返回的数据
+
+> **先看关键差异**：判断「LLM 是要直接回答，还是要调工具」，看返回 JSON 里的 `finish_reason` 字段——`"stop"` 表示「说完了，这是最终答案」；`"tool_calls"` 表示「我要调工具了，别把这句当成最终答案」。你的编排器就是靠这个字段决定下一步是「继续执行工具」还是「直接返回答案」。
 
 **非工具调用**
 
